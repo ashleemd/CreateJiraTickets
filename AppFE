@@ -1,0 +1,154 @@
+import React, { useState } from "react";
+import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
+
+const templates = {
+  standard: "Standard Jira Story",
+  api: "API Story",
+  ui: "UI Story",
+  data: "Data Migration",
+};
+
+export default function JiraStoryGenerator() {
+  const [notes, setNotes] = useState("");
+  const [output, setOutput] = useState(null);
+  const [tone, setTone] = useState("balanced");
+  const [detailLevel, setDetailLevel] = useState("medium");
+  const [template, setTemplate] = useState("standard");
+  const [apiKey, setApiKey] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  const generateStory = async () => {
+    setLoading(true);
+    setError("");
+
+    try {
+      if (!apiKey.startsWith("sk-")) {
+        throw new Error("Invalid API key format");
+      }
+
+      const prompt = `You are a senior business analyst creating Jira stories.\n\nReturn ONLY valid JSON in this format:\n{\n  "userStory": "",\n  "gherkin": [""],\n  "acceptanceCriteria": [""],\n  "assumptions": [""]\n}\n\nNotes:\n${notes}\n\nSettings:\nTone: ${tone}\nDetail Level: ${detailLevel}\nTemplate: ${template}`;
+
+      const response = await fetch("https://api.openai.com/v1/responses", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model: "gpt-4.1",
+          input: prompt,
+        }),
+      });
+
+      const text = await response.text();
+
+      if (!response.ok) {
+        throw new Error(`API error ${response.status}: ${text}`);
+      }
+
+      const json = JSON.parse(text);
+
+      const content = json.output?.[0]?.content?.[0]?.text;
+
+      if (!content) {
+        console.error(json);
+        throw new Error("Invalid AI response structure");
+      }
+
+      let parsed;
+      try {
+        parsed = JSON.parse(content);
+      } catch (e) {
+        console.error("Raw content:", content);
+        throw new Error("AI did not return valid JSON");
+      }
+
+      setOutput(parsed);
+    } catch (err) {
+      console.error(err);
+      setError(err.message || "Something went wrong.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="p-6 max-w-5xl mx-auto">
+      <h1 className="text-3xl font-bold mb-6">AI Jira Story Generator</h1>
+
+      <Card className="mb-6">
+        <CardContent className="p-4 space-y-4">
+
+          <Input
+            placeholder="Enter your OpenAI API Key (sk-...)"
+            value={apiKey}
+            onChange={(e) => setApiKey(e.target.value)}
+          />
+
+          <Textarea
+            placeholder="Paste your notes, workshop outputs, or requirements here..."
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            className="min-h-[200px]"
+          />
+
+          <div className="grid grid-cols-3 gap-4">
+            <select value={tone} onChange={(e) => setTone(e.target.value)}>
+              <option value="technical">Technical</option>
+              <option value="business">Business Friendly</option>
+              <option value="balanced">Balanced</option>
+            </select>
+
+            <select value={detailLevel} onChange={(e) => setDetailLevel(e.target.value)}>
+              <option value="low">Low Detail</option>
+              <option value="medium">Medium Detail</option>
+              <option value="high">High Detail</option>
+            </select>
+
+            <select value={template} onChange={(e) => setTemplate(e.target.value)}>
+              {Object.entries(templates).map(([key, label]) => (
+                <option key={key} value={key}>{label}</option>
+              ))}
+            </select>
+          </div>
+
+          <Button onClick={generateStory} disabled={loading || !apiKey || !notes}>
+            {loading ? "Generating..." : "Generate Jira Story"}
+          </Button>
+
+          {error && <p className="text-red-500 text-sm">{error}</p>}
+        </CardContent>
+      </Card>
+
+      {output && (
+        <div className="space-y-4">
+          <Section title="User Story" content={output.userStory} />
+          <Section title="Gherkin Scenarios" content={output.gherkin?.join("\n\n")} />
+          <Section title="Acceptance Criteria" content={output.acceptanceCriteria?.join("\n")} />
+          <Section title="Assumptions" content={output.assumptions?.join("\n")} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Section({ title, content }) {
+  return (
+    <Card>
+      <CardContent className="p-4">
+        <h2 className="font-semibold mb-2">{title}</h2>
+        <pre className="whitespace-pre-wrap text-sm">{content}</pre>
+      </CardContent>
+    </Card>
+  );
+}
+
+// --- BASIC TEST CASES (for manual validation) ---
+// 1. Enter invalid API key → should show "Invalid API key format"
+// 2. Leave notes empty → button disabled
+// 3. Valid request → returns structured sections
+// 4. API failure → error shows status + message
